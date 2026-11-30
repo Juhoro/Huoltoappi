@@ -6,7 +6,7 @@
 // johon teidät on kutsuttu jäseneksi). Demodataa ei viedä: asennus alkaa tyhjästä sivulta /asennus.
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const DRY = process.argv.includes('--dry-run')
@@ -92,14 +92,15 @@ const envFile = [
   '',
 ].join('\n')
 if (!DRY) {
-  if (existsSync('.env.production')) writeFileSync('.env.production.bak', envFile)
+  if (existsSync('.env.production')) copyFileSync('.env.production', '.env.production.bak')
   writeFileSync('.env.production', envFile)
 }
 
 console.log(`
 Valmis. Seuraavaksi:
   1. Supabase → Authentication → URL Configuration: Site URL = ${appUrl}
-  2. Julkaise frontend: npm run build ja dist/ hostingiin (netlify.toml ja vercel.json ovat valmiina)
+  2. Julkaise frontend Cloudflare Pagesiin (build: npm run build, output: dist) ja lisää
+     .env.production-tiedoston VITE_-muuttujat Pagesin ympäristömuuttujiksi
   3. Avaa ${appUrl}/asennus ja anna asennusavain:
 
      ${DRY ? '<luodaan oikeassa ajossa>' : setupToken}

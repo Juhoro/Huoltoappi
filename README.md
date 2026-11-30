@@ -42,7 +42,7 @@ npx supabase functions serve --env-file supabase/functions/.env
 
 ### Puhelimella testaus
 
-Kamera, mikrofoni ja sijainti vaativat HTTPS-yhteyden. Käynnistä `HTTPS=1 npm run dev -- --host` ja avaa näytetty verkko-osoite puhelimessa (hyväksy itse allekirjoitettu varmenne). Supabasen osoitteen pitää myös näkyä puhelimelle: vaihda `.env.local`-tiedostoon koneen lähiverkko-IP. Vaihtoehtoisesti julkaise sovellus esimerkiksi Verceliin.
+Kamera, mikrofoni ja sijainti vaativat HTTPS-yhteyden. Käynnistä `HTTPS=1 npm run dev -- --host` ja avaa näytetty verkko-osoite puhelimessa (hyväksy itse allekirjoitettu varmenne). Supabasen osoitteen pitää myös näkyä puhelimelle: vaihda `.env.local`-tiedostoon koneen lähiverkko-IP. Vaihtoehtoisesti julkaise sovellus Cloudflare Pagesiin.
 
 Testiviivakoodit: `/testikoodit` (tulosta tai näytä toiselta näytöltä).
 
@@ -209,7 +209,7 @@ RLS ja oikeustarkistukset ovat samat molemmissa tiloissa. Sovelluksen nimen ja i
 
 ### Uusi asennus (oma Supabase + oma hosting)
 
-Tilit luodaan asiakkaan (tai teidän) nimiin: Supabase-projekti ja hosting (Netlify/Vercel). Tämän jälkeen:
+Tilit luodaan asiakkaan (tai teidän) nimiin: Supabase-projekti (EU-alue) ja Cloudflare Pages. Tämän jälkeen:
 
 ```bash
 npx supabase login
@@ -224,7 +224,12 @@ Skripti kysyy projektin tunnuksen, käyttötavan, nimen, osoitteen, paketin, `GO
 5. kirjoittaa frontendille `.env.production`-tiedoston
 
 Sitten:
-1. Julkaise frontend: `npm run build` ja `dist/` hostingiin. Valmiit asetukset ovat tiedostoissa `netlify.toml` ja `vercel.json`, ja ympäristömuuttujat tulevat tiedostosta `.env.production`.
+1. Julkaise frontend Cloudflare Pagesiin: Workers & Pages → Create → Pages → yhdistä GitHub-repo.
+   - Build command `npm run build`, output directory `dist`. Node-versio tulee tiedostosta `.nvmrc`.
+   - Lisää `.env.production`-tiedoston `VITE_*`-muuttujat kohtaan Settings → Variables and Secrets (Production; esikatseluille omat staging-arvot). `.env.production` ei mene gitiin.
+   - Otsakkeet tulevat tiedostosta `public/_headers`. SPA-ohjaus toimii ilman erillistä asetusta, kunhan `dist/`-kansiossa ei ole `404.html`:ää.
+   - Lisää oma domain kohdassa Custom domains.
+   - `netlify.toml` ja `vercel.json` jäävät vaihtoehdoiksi muille hostingeille.
 2. Lisää Supabasessa Authentication → URL Configuration -kohtaan sovelluksen osoite.
 3. Avaa `https://<sovellus>/asennus` ja syötä skriptin tulostama asennusavain. Sivu luo yrityksen ja pääkäyttäjän (`shared`-tilassa myös ohjelman ylläpitäjän) ja sulkeutuu pysyvästi, kun ensimmäinen yritys on olemassa.
 
