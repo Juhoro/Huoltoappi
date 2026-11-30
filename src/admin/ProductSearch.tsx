@@ -1,16 +1,35 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useOrg } from '../auth/AuthProvider'
 import { Input } from '../components/ui'
 import { fmtEur } from '../lib/format'
+import { supabase } from '../lib/supabase'
 import type { ProductLite } from './data'
 
-/** Tuotehaku nimellä tai sähkö-/LVI-numerolla. */
-export function ProductSearch({ products, onPick, placeholder = 'Lisää tuote: nimi tai sähkö/LVI-numero' }: { products: ProductLite[]; onPick: (p: ProductLite) => void; placeholder?: string }) {
+/** Tuotehaku nimellä tai sähkö-/LVI-numerolla (palvelinhaku: toimii isoillakin tukun listoilla). */
+export function ProductSearch({ onPick, placeholder = 'Lisää tuote: nimi tai sähkö/LVI-numero' }: { onPick: (p: ProductLite) => void; placeholder?: string }) {
   const [q, setQ] = useState('')
-  const hits = useMemo(() => {
-    const s = q.trim().toLowerCase()
-    if (s.length < 2) return []
-    return products.filter((p) => p.name.toLowerCase().includes(s) || (p.sku ?? '').includes(s)).slice(0, 10)
-  }, [q, products])
+  const { orgId } = useOrg()
+  const [hits, setHits] = useState<ProductLite[]>([])
+  useEffect(() => {
+    const s = q.trim().replace(/[,()%*"\\]/g, ' ').trim()
+    if (s.length < 2) return setHits([])
+    let live = true
+    const t = setTimeout(async () => {
+      const { data } = await supabase
+        .from('products')
+        .select('id, name, sku, sku_type, unit, price, category')
+        .eq('organization_id', orgId)
+        .eq('active', true)
+        .or(`name.ilike.%${s}%,sku.ilike.${s}%`)
+        .order('name')
+        .limit(12)
+      if (live) setHits(data ?? [])
+    }, 200)
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  }, [q, orgId])
 
   return (
     <div className="relative">

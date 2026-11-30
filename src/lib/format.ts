@@ -1,35 +1,35 @@
 export type JobStatus = 'draft' | 'scheduled' | 'in_progress' | 'waiting' | 'done' | 'billable' | 'invoiced'
 
 export const JOB_STATUS: Record<JobStatus, { label: string; cls: string; color: string }> = {
-  draft: { label: 'Luonnos', cls: 'bg-slate-100 text-slate-700', color: '#94a3b8' },
-  scheduled: { label: 'Suunniteltu', cls: 'bg-sky-100 text-sky-800', color: '#0284c7' },
-  in_progress: { label: 'Käynnissä', cls: 'bg-amber-100 text-amber-800', color: '#d97706' },
-  waiting: { label: 'Odottaa', cls: 'bg-rose-100 text-rose-800', color: '#e11d48' },
-  done: { label: 'Valmis', cls: 'bg-emerald-100 text-emerald-800', color: '#059669' },
-  billable: { label: 'Laskutettavissa', cls: 'bg-violet-100 text-violet-800', color: '#7c3aed' },
+  draft: { label: 'Delegoimatta', cls: 'bg-amber-50 text-amber-800', color: '#94a3b8' },
+  scheduled: { label: 'Suunniteltu', cls: 'bg-sky-50 text-sky-800', color: '#0284c7' },
+  in_progress: { label: 'Käynnissä', cls: 'bg-amber-50 text-amber-800', color: '#d97706' },
+  waiting: { label: 'Odottaa', cls: 'bg-rose-50 text-rose-800', color: '#e11d48' },
+  done: { label: 'Valmis', cls: 'bg-emerald-50 text-emerald-800', color: '#059669' },
+  billable: { label: 'Laskutettavissa', cls: 'bg-violet-50 text-violet-800', color: '#7c3aed' },
   invoiced: { label: 'Laskutettu', cls: 'bg-slate-200 text-slate-600', color: '#64748b' },
 }
 
 export const READINESS: Record<string, { label: string; cls: string }> = {
   no_materials: { label: 'Ei tarvikkeita', cls: 'bg-slate-100 text-slate-600' },
   none: { label: 'Tarvikkeet hakematta', cls: 'bg-slate-100 text-slate-700' },
-  partial: { label: 'Osa tarvikkeista haettu', cls: 'bg-amber-100 text-amber-800' },
-  ready: { label: 'Tarvikkeet haettu', cls: 'bg-emerald-100 text-emerald-800' },
-  missing: { label: 'Tarvike puuttuu', cls: 'bg-rose-100 text-rose-800' },
+  partial: { label: 'Osa tarvikkeista haettu', cls: 'bg-amber-50 text-amber-800' },
+  ready: { label: 'Tarvikkeet haettu', cls: 'bg-emerald-50 text-emerald-800' },
+  missing: { label: 'Tarvike puuttuu', cls: 'bg-rose-50 text-rose-800' },
 }
 
 export const REQUEST_STATUS: Record<string, { label: string; cls: string }> = {
-  new: { label: 'Uusi', cls: 'bg-sky-100 text-sky-800' },
-  in_progress: { label: 'Työn alla', cls: 'bg-amber-100 text-amber-800' },
-  quoted: { label: 'Tarjottu', cls: 'bg-violet-100 text-violet-800' },
-  accepted: { label: 'Hyväksytty', cls: 'bg-emerald-100 text-emerald-800' },
+  new: { label: 'Uusi', cls: 'bg-sky-50 text-sky-800' },
+  in_progress: { label: 'Työn alla', cls: 'bg-amber-50 text-amber-800' },
+  quoted: { label: 'Tarjottu', cls: 'bg-violet-50 text-violet-800' },
+  accepted: { label: 'Hyväksytty', cls: 'bg-emerald-50 text-emerald-800' },
   rejected: { label: 'Hylätty', cls: 'bg-slate-200 text-slate-600' },
 }
 
 export const QUOTE_STATUS: Record<string, { label: string; cls: string }> = {
   draft: { label: 'Luonnos', cls: 'bg-slate-100 text-slate-700' },
-  sent: { label: 'Lähetetty', cls: 'bg-sky-100 text-sky-800' },
-  accepted: { label: 'Hyväksytty', cls: 'bg-emerald-100 text-emerald-800' },
+  sent: { label: 'Lähetetty', cls: 'bg-sky-50 text-sky-800' },
+  accepted: { label: 'Hyväksytty', cls: 'bg-emerald-50 text-emerald-800' },
   rejected: { label: 'Hylätty', cls: 'bg-slate-200 text-slate-600' },
 }
 
@@ -190,4 +190,14 @@ export function byVisitTime<T extends { start_time?: string | null; sort?: numbe
   const ta = timeToMin(a.start_time) ?? 9999
   const tb = timeToMin(b.start_time) ?? 9999
   return ta - tb || (a.sort ?? 0) - (b.sort ?? 0)
+}
+
+/** "Katu 1, Kaupunki" ilman irrallisia pilkkuja, kun osa puuttuu. */
+export function place(...parts: (string | null | undefined)[]): string {
+  return parts.map((p) => p?.trim()).filter(Boolean).join(', ')
+}
+
+/** Erottaa olemassa olevat osat välipisteellä. */
+export function joinDot(...parts: (string | null | undefined | false)[]): string {
+  return parts.filter((p): p is string => !!p && !!p.trim()).join(' · ')
 }

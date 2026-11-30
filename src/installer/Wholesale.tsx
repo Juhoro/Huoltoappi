@@ -1,3 +1,4 @@
+import { AlertTriangle, Check, ScanBarcode, Search as ListSearch } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useOrg } from '../auth/AuthProvider'
 import { ScannerView } from '../components/ScannerView'
@@ -7,6 +8,7 @@ import { kvGet, kvSet, runOrQueue } from '../lib/offline'
 import { groupNeeds, matchScan, remaining, type BarcodeRow, type Need, type PickGroup, type ScanMatch } from '../lib/picking'
 import { supabase, type Tables } from '../lib/supabase'
 import { loadNeeds, useMyVisits } from './data'
+import { CatalogPick, PhotoPick, type ConfirmedPick, type JobOption } from './PhotoPick'
 
 type Product = Pick<Tables<'products'>, 'id' | 'name' | 'sku' | 'sku_type' | 'unit'>
 
@@ -27,6 +29,7 @@ export function Wholesale() {
   const [scanOpen, setScanOpen] = useState(false)
   const [match, setMatch] = useState<ScanMatch | null>(null)
   const [pickGroup, setPickGroup] = useState<PickGroup | null>(null)
+  const [catalogOpen, setCatalogOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
   const cacheKey = `wholesale:${userId}`
@@ -68,7 +71,7 @@ export function Wholesale() {
   }
 
   /** Kirjaa haun ja päivittää listan heti (optimistinen). */
-  async function pick(need: Need, qty: number, source: 'scan' | 'manual', code?: string) {
+  async function pick(need: Need, qty: number, source: 'scan' | 'manual' | 'photo', code?: string) {
     const r = await runOrQueue(
       'record_pick',
       { p_event_id: uuid(), p_job_material_id: need.job_material_id, p_qty: qty, p_source: source, p_code: code ?? null },
@@ -76,6 +79,24 @@ export function Wholesale() {
     )
     setNeeds((ns) => ns!.map((n) => (n.job_material_id === need.job_material_id ? { ...n, qty_picked: +(n.qty_picked + qty).toFixed(3), missing: false } : n)))
     flash(`${need.description}: +${fmtQty(qty)} → ${need.job_title}${r.queued ? ' (jonossa)' : ''}`)
+  }
+
+  const jobs = useMemo<JobOption[]>(() => {
+    const m = new Map<string, JobOption>()
+    for (const v of visits ?? []) if (['draft', 'scheduled', 'in_progress', 'waiting'].includes(v.job.status)) m.set(v.job.id, { id: v.job.id, title: v.job.title })
+    return [...m.values()]
+  }, [visits])
+
+  /** Kuvasta tai tuotelistasta vahvistettu haku. Tarvelistan ulkopuolinen tuote lisätään työlle. */
+  async function confirmPick(p: ConfirmedPick, source: 'photo' | 'manual') {
+    if ('need' in p) return pick(p.need, p.qty, source)
+    const r = await runOrQueue(
+      'record_extra_pick',
+      { p_event_id: uuid(), p_job_id: p.jobId, p_product_id: p.product.id, p_qty: p.qty, p_source: source },
+      `Haettu: ${p.product.name}`,
+    )
+    flash(`${p.product.name}: +${fmtQty(p.qty)}${r.queued ? ' (jonossa)' : ''}`)
+    if (!r.queued) await loadAll()
   }
 
   async function markMissing(g: PickGroup) {
@@ -111,13 +132,30 @@ export function Wholesale() {
       </div>
       {error && <Notice tone="warn">{error}</Notice>}
 
-      <Button big className="w-full" onClick={() => setScanOpen(true)}>
-        📷 Skannaa viivakoodi
-      </Button>
+      <PhotoPick needs={needs} jobs={jobs} onSave={(p) => confirmPick(p, 'photo')} />
+      <div className="grid grid-cols-2 gap-2">
+        <Button big variant="secondary" onClick={() => setScanOpen(true)}>
+          <ScanBarcode size={20} /> Skannaa
+        </Button>
+        <Button big variant="secondary" disabled={jobs.length === 0} onClick={() => setCatalogOpen(true)}>
+          <ListSearch size={20} /> Tuotelista
+        </Button>
+      </div>
+      <Modal open={catalogOpen} onClose={() => setCatalogOpen(false)} title="Valitse tukun tuotelistasta">
+        {catalogOpen && (
+          <CatalogPick
+            jobs={jobs}
+            onSave={async (p) => {
+              await confirmPick(p, 'manual')
+              setCatalogOpen(false)
+            }}
+          />
+        )}
+      </Modal>
 
       {groups.length === 0 && <Empty title="Ei haettavia tarvikkeita">Avoimiin töihisi ei ole kirjattu tarvikkeita.</Empty>}
 
-      <ul className="space-y-2">
+      <ul className="stagger space-y-2">
         {open.map((g) => (
           <GroupRow key={g.key} g={g} product={g.product_id ? products.get(g.product_id) : undefined} onOpen={() => setPickGroup(g)} />
         ))}
@@ -180,23 +218,35 @@ export function Wholesale() {
 
 function GroupRow({ g, product, onOpen }: { g: PickGroup; product?: Product; onOpen: () => void }) {
   const done = g.picked >= g.needed
+  const pct = g.needed > 0 ? Math.min(1, g.picked / g.needed) : 0
+  const C = 2 * Math.PI * 17
   return (
     <li>
-      <button onClick={onOpen} className="tap flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm">
-        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-lg font-bold ${done ? 'bg-emerald-600 text-white' : g.missing ? 'bg-rose-100 text-rose-700' : 'bg-slate-100'}`}>
-          {done ? '✓' : g.missing ? '!' : ''}
+      <button onClick={onOpen} className="tap flex w-full items-center gap-3 rounded-3xl bg-white p-3 text-left shadow-[0_0_0_1px_rgba(15,23,42,0.06),0_6px_16px_-12px_rgba(15,23,42,0.25)] transition active:scale-[0.98]">
+        <span className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${done ? 'bg-emerald-600 text-white' : g.missing ? 'bg-rose-50 text-rose-600' : 'text-brand-700'}`}>
+          {done ? (
+            <Check size={22} strokeWidth={3} />
+          ) : g.missing ? (
+            <AlertTriangle size={20} />
+          ) : (
+            <svg viewBox="0 0 40 40" className="absolute inset-0 -rotate-90" aria-hidden>
+              <circle cx="20" cy="20" r="17" fill="none" stroke="#e2e8f0" strokeWidth="4" />
+              <circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - pct)} className="transition-[stroke-dashoffset] duration-500" />
+            </svg>
+          )}
         </span>
         <span className="min-w-0 flex-1">
           <span className="block font-semibold leading-tight">{g.description}</span>
           <span className="block text-xs text-slate-500">
             {product?.sku && `${SKU_LABEL[product.sku_type] ?? ''} ${product.sku} · `}
             {g.needs.length} {g.needs.length === 1 ? 'työ' : 'työtä'}
-            {g.missing && ' · ei saatavilla'}
+            {g.missing && <b className="text-rose-700"> · ei saatavilla</b>}
           </span>
         </span>
         <span className="whitespace-nowrap text-right">
-          <span className="block text-lg font-bold">
-            {fmtQty(g.picked)}/{fmtQty(g.needed)}
+          <span className="block text-lg font-bold tabular-nums">
+            {fmtQty(g.picked)}
+            <span className="text-slate-400">/{fmtQty(g.needed)}</span>
           </span>
           <span className="block text-xs text-slate-500">{g.unit}</span>
         </span>
@@ -213,7 +263,7 @@ function NeedPicker({ needs, selected, onSelect }: { needs: Need[]; selected: st
           key={n.job_material_id}
           type="button"
           onClick={() => onSelect(n.job_material_id)}
-          className={`tap w-full rounded-xl border px-3 py-2 text-left ${selected === n.job_material_id ? 'border-ink bg-ink text-white' : 'border-slate-300 bg-white'}`}
+          className={`tap w-full rounded-xl border px-3 py-2 text-left ${selected === n.job_material_id ? 'border-primary bg-white ring-2 ring-primary' : 'border-slate-300 bg-white'}`}
         >
           <span className="block font-semibold">{n.job_title}</span>
           <span className="block text-xs opacity-80">
@@ -290,7 +340,7 @@ function ScanResult({
           }
         }}
       >
-        ✓ Kuittaa haetuksi
+        Kuittaa haetuksi
       </Button>
       <Button variant="ghost" className="w-full" onClick={onDone}>
         Peruuta
@@ -394,7 +444,7 @@ function ManualPick({ group, onPick, onMissing }: { group: PickGroup; onPick: (n
           }
         }}
       >
-        {qty < 0 ? 'Kirjaa palautus' : '✓ Kuittaa haetuksi'}
+        {qty < 0 ? 'Kirjaa palautus' : 'Kuittaa haetuksi'}
       </Button>
       {open.length > 0 && (
         <Button variant="secondary" className="tap w-full" onClick={onMissing}>

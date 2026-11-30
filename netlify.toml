@@ -1,0 +1,22 @@
+# Frontendin julkaisu Netlifyyn (oma asennus tai yhteinen palvelu).
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+# SPA: kaikki polut sovellukselle (esim. /tarjous/<token>, /asennus)
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(self), microphone=(self), geolocation=(self)"

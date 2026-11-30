@@ -70,7 +70,7 @@ export function VoiceInput({
       )}
       {error && <p className="text-sm text-rose-700">{error}</p>}
       <div className="relative">
-        <Textarea rows={rows} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
+        <Textarea voice={false} rows={rows} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
         {interim && <p className="mt-1 text-sm italic text-slate-400">{interim}</p>}
       </div>
       {!supported && <p className="text-xs text-slate-500">Puheentunnistus ei ole tuettu tässä selaimessa – kirjoita teksti kenttään.</p>}

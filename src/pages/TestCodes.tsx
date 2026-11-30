@@ -9,7 +9,7 @@ type Row = { code: string; multiplier: number; products: { name: string; sku: st
 
 /** Tulostettavat demoviivakoodit skannauksen testaamiseen (näytöltä tai paperilta). */
 export function TestCodes() {
-  const { orgId, role } = useOrg()
+  const { orgId, perms } = useOrg()
   const [rows, setRows] = useState<Row[] | null>(null)
 
   useEffect(() => {
@@ -25,7 +25,7 @@ export function TestCodes() {
   return (
     <div className="mx-auto max-w-5xl bg-white p-4">
       <div className="no-print mb-4 flex flex-wrap items-center gap-3">
-        <Link to={role === 'admin' ? '/hallinta' : '/asentaja/mina'} className="text-brand-700 underline">
+        <Link to={perms.field ? '/asentaja/mina' : '/hallinta'} className="text-brand-700 underline">
           ← Takaisin
         </Link>
         <Button onClick={() => window.print()}>Tulosta</Button>

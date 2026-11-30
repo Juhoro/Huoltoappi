@@ -1,3 +1,4 @@
+import { Receipt } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useOrg } from '../auth/AuthProvider'
@@ -40,8 +41,19 @@ export function billingRows(s: Summary, hourlyRate: number): BillingRow[] {
   return rows
 }
 
+/** Työn sivu kuuluu Huoltoputkeen: pelkällä Tarjouslaskennan roolilla näytetään vain nimi. */
+function JobTitle({ job, link }: { job: { id: string; title: string }; link: boolean }) {
+  return link ? (
+    <Link to={`/hallinta/tyot/${job.id}`} className="font-semibold hover:underline">
+      {job.title}
+    </Link>
+  ) : (
+    <span className="font-semibold">{job.title}</span>
+  )
+}
+
 export function Billing() {
-  const { orgId, org } = useOrg()
+  const { orgId, org, perms } = useOrg()
   const [done, setDone] = useState<Summary[] | null>(null)
   const [billable, setBillable] = useState<Summary[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -122,7 +134,7 @@ export function Billing() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Laskutus" subtitle="Valmistunut työ ei mene laskulle ennen kuin hyväksyt sen." />
+      <PageHeader icon={<Receipt size={22} />} title="Laskutus" subtitle="Valmistunut työ ei mene laskulle ennen kuin hyväksyt sen." />
       <ErrorBox error={error} />
 
       <section>
@@ -136,9 +148,7 @@ export function Billing() {
               return (
                 <div key={s.job.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3">
                   <div>
-                    <Link to={`/hallinta/tyot/${s.job.id}`} className="font-semibold hover:underline">
-                      {s.job.title}
-                    </Link>
+                    <JobTitle job={s.job} link={perms.dispatch} />
                     <p className="text-xs text-slate-500">
                       {s.job.customers?.name ?? s.job.contact_name} · valmis {fmtDate(s.job.completed_at)} · {fmtMinutes(s.minutes)} · {s.usage.length} tarviketta
                     </p>
@@ -148,9 +158,11 @@ export function Billing() {
                     </div>
                   </div>
                   <div className="flex gap-2">
-                    <Link to={`/hallinta/tyot/${s.job.id}`} className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold">
-                      Tarkista
-                    </Link>
+                    {perms.dispatch && (
+                      <Link to={`/hallinta/tyot/${s.job.id}`} className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold">
+                        Tarkista
+                      </Link>
+                    )}
                     <Button variant="success" disabled={pending > 0} onClick={() => void run(supabase.rpc('approve_billing', { p_job_id: s.job.id }))}>
                       Hyväksy laskutettavaksi
                     </Button>
@@ -222,9 +234,7 @@ export function Billing() {
                         />
                       </td>
                       <td className="px-3 py-2">
-                        <Link to={`/hallinta/tyot/${s.job.id}`} className="font-semibold hover:underline">
-                          {s.job.title}
-                        </Link>
+                        <JobTitle job={s.job} link={perms.dispatch} />
                         <div className="text-xs text-slate-500">{s.job.customers?.name ?? s.job.contact_name}</div>
                       </td>
                       <td className="px-3 py-2 text-right">{fmtHours(s.minutes)}</td>

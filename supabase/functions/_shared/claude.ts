@@ -14,7 +14,7 @@ let client: Anthropic | null = null
  * Kieltäytymisestä ajetaan palvelinpuolen varamalli (fallbacks: "default").
  * Virhetilanteessa heitetään HttpError: käyttöliittymä jatkaa silloin ilman tekoälyä.
  */
-export async function claudeJson<T>(opts: { system: string; user: string; schema: Record<string, unknown>; maxTokens?: number }): Promise<T> {
+export async function claudeJson<T>(opts: { system: string; user: string | Record<string, unknown>[]; schema: Record<string, unknown>; maxTokens?: number }): Promise<T> {
   if (!aiConfigured()) throw new HttpError('Tekoäly ei ole käytössä (ANTHROPIC_API_KEY puuttuu)', 503)
   client ??= new Anthropic()
   try {

@@ -1,12 +1,28 @@
 @import 'tailwindcss';
 
+/* Yrityskohtainen väri: src/lib/theme.ts asettaa --brand-muuttujan (luettavaksi tummennettuna). */
+:root {
+  --brand: #0e7490;
+  /* Ilman yrityksen omaa väriä: neutraali tummansininen kehys. */
+  --primary: #0f172a;
+  --page: #f4f6fa;
+}
+
+/* Yrityksen väri (theme.ts asettaa data-branded): koko sovelluksen kehys, painikkeet ja valinnat. */
+:root[data-branded] {
+  --primary: var(--brand);
+  --page: color-mix(in oklab, var(--brand) 5%, #f7f8fa);
+}
+
 @theme {
-  --color-brand-50: #ecfeff;
-  --color-brand-100: #cffafe;
-  --color-brand-500: #06b6d4;
-  --color-brand-600: #0891b2;
-  --color-brand-700: #0e7490;
+  --color-brand-50: color-mix(in oklab, var(--brand) 7%, white);
+  --color-brand-100: color-mix(in oklab, var(--brand) 16%, white);
+  --color-brand-500: color-mix(in oklab, var(--brand) 75%, white);
+  --color-brand-600: color-mix(in oklab, var(--brand) 88%, white);
+  --color-brand-700: var(--brand);
   --color-ink: #0f172a;
+  --color-primary: var(--primary);
+  --color-primary-hover: color-mix(in oklab, var(--primary) 86%, black);
 }
 
 html,
@@ -17,9 +33,9 @@ body,
 
 body {
   margin: 0;
-  background: #f1f5f9;
+  background: var(--page);
   color: #0f172a;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--app-font, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif);
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -28,8 +44,64 @@ body {
   min-height: 48px;
 }
 
-.safe-bottom {
+/* Layer-sisällä, jotta Tailwindin pb-/py-luokat eivät jää tämän alle (tai päinvastoin). */
+@utility safe-bottom {
   padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Liike: kevyet siirtymät sivuille, dialogeille ja valikoille. */
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes sheet-up {
+  from { opacity: 0.6; transform: translateY(100%); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes menu-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@utility animate-page-in {
+  animation: page-in 260ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+@utility animate-fade-in {
+  animation: fade-in 180ms ease-out both;
+}
+@utility animate-sheet-up {
+  animation: sheet-up 280ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+@utility animate-pop-in {
+  animation: pop-in 220ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+@utility animate-menu-in {
+  animation: menu-in 150ms ease-out both;
+  transform-origin: top right;
+}
+/* Listat ilmestyvät porrastetusti. */
+.stagger > * {
+  animation: page-in 300ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+.stagger > *:nth-child(2) { animation-delay: 30ms; }
+.stagger > *:nth-child(3) { animation-delay: 60ms; }
+.stagger > *:nth-child(4) { animation-delay: 90ms; }
+.stagger > *:nth-child(5) { animation-delay: 120ms; }
+.stagger > *:nth-child(n + 6) { animation-delay: 150ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
+  }
 }
 
 @media print {
