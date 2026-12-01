@@ -30,12 +30,35 @@ create table public.profiles (
 create table public.organization_members (
   organization_id uuid not null references public.organizations(id) on delete cascade,
   user_id uuid not null references public.profiles(id) on delete cascade,
-  role text not null check (role in ('admin', 'installer')),
+  -- admin = pääkäyttäjä, dispatcher = työnjohto, sales = myyjä, installer = asentaja.
+  -- Henkilöllä voi olla useita rooleja (esim. asentaja + myyjä).
+  roles text[] not null default '{installer}'
+    check (cardinality(roles) > 0 and roles <@ array['admin', 'dispatcher', 'sales', 'installer']::text[]),
   active boolean not null default true,
   created_at timestamptz not null default now(),
   primary key (organization_id, user_id)
 );
 create index on public.organization_members (user_id);
+
+-- Ostetut moduulit: quotes = Tarjouslaskenta, service = Huoltoputki.
+-- Kirjoitus vain toimittajan ylläpidon RPC:llä (set_entitlement).
+create table public.module_entitlements (
+  organization_id uuid not null references public.organizations(id) on delete cascade,
+  module text not null check (module in ('quotes', 'service')),
+  valid_from date not null default current_date,
+  valid_until date, -- null = toistaiseksi voimassa
+  note text,
+  updated_by uuid,
+  updated_at timestamptz not null default now(),
+  primary key (organization_id, module),
+  check (valid_until is null or valid_until >= valid_from)
+);
+
+-- Ohjelman toimittajan ylläpitäjät (eivät ole asiakasyritysten jäseniä).
+create table public.platform_admins (
+  user_id uuid primary key references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
 
 -- Uusi auth-käyttäjä saa profiilin automaattisesti.
 create function public.handle_new_user() returns trigger
@@ -59,12 +82,58 @@ language sql stable security definer set search_path = public as $$
   );
 $$;
 
-create function public.is_admin(p_org uuid) returns boolean
+create function public.has_role(p_org uuid, p_role text) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from organization_members
-    where organization_id = p_org and user_id = auth.uid() and active and role = 'admin'
+    where organization_id = p_org and user_id = auth.uid() and active and p_role = any(roles)
   );
+$$;
+
+-- Pääkäyttäjä: käyttäjät, hinnoitteluasetukset, loki.
+create function public.is_admin(p_org uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select has_role(p_org, 'admin');
+$$;
+
+-- Onko yrityksellä moduuli voimassa tänään?
+create function public.has_module(p_org uuid, p_module text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from module_entitlements
+    where organization_id = p_org and module = p_module
+      and valid_from <= current_date and (valid_until is null or valid_until >= current_date)
+  );
+$$;
+
+-- Tarjouslaskenta: myyjä tai pääkäyttäjä, ja moduuli ostettu.
+create function public.can_quote(p_org uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select has_module(p_org, 'quotes') and (has_role(p_org, 'sales') or has_role(p_org, 'admin'));
+$$;
+
+-- Huoltoputken työnjohto: työnjohtaja tai pääkäyttäjä, ja moduuli ostettu.
+create function public.can_dispatch(p_org uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select has_module(p_org, 'service') and (has_role(p_org, 'dispatcher') or has_role(p_org, 'admin'));
+$$;
+
+-- Kenttä: asentaja, ja huoltoputki ostettu.
+create function public.is_field(p_org uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select has_module(p_org, 'service') and has_role(p_org, 'installer');
+$$;
+
+-- Toimistokäyttäjä jollakin moduulilla (yhteinen asiakas-, kohde- ja tuoterekisteri).
+create function public.is_office(p_org uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select can_quote(p_org) or can_dispatch(p_org)
+    or (has_role(p_org, 'admin') and (has_module(p_org, 'quotes') or has_module(p_org, 'service')));
+$$;
+
+create function public.is_platform_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from platform_admins where user_id = auth.uid());
 $$;
 
 -- ---------------------------------------------------------------------------
@@ -509,8 +578,8 @@ language sql stable security definer set search_path = public as $$
     select 1 from jobs j
     where j.id = p_job
       and (
-        is_admin(j.organization_id)
-        or (is_member(j.organization_id) and exists (
+        can_dispatch(j.organization_id)
+        or (is_field(j.organization_id) and exists (
           select 1 from job_visits v where v.job_id = j.id and v.assigned_to = auth.uid()
         ))
       )
@@ -523,10 +592,10 @@ language sql stable security definer set search_path = public as $$
     select 1 from customers c
     where c.id = p_customer
       and (
-        is_admin(c.organization_id)
+        is_office(c.organization_id)
         or exists (
           select 1 from jobs j join job_visits v on v.job_id = j.id
-          where j.customer_id = c.id and v.assigned_to = auth.uid() and is_member(j.organization_id)
+          where j.customer_id = c.id and v.assigned_to = auth.uid() and is_field(j.organization_id)
         )
       )
   );
@@ -548,6 +617,8 @@ $$;
 alter table public.organizations enable row level security;
 alter table public.profiles enable row level security;
 alter table public.organization_members enable row level security;
+alter table public.module_entitlements enable row level security;
+alter table public.platform_admins enable row level security;
 alter table public.customers enable row level security;
 alter table public.products enable row level security;
 alter table public.product_barcodes enable row level security;
@@ -578,53 +649,58 @@ create policy profiles_select on public.profiles for select using (shares_org(id
 create policy profiles_update_own on public.profiles for update using (id = auth.uid()) with check (id = auth.uid());
 
 create policy members_select on public.organization_members for select using (is_member(organization_id));
+create policy entitlements_select on public.module_entitlements for select
+  using (is_member(organization_id) or is_platform_admin());
+create policy platform_admins_self on public.platform_admins for select using (user_id = auth.uid());
 create policy members_admin_write on public.organization_members for all
   using (is_admin(organization_id)) with check (is_admin(organization_id));
 
 create policy customers_select on public.customers for select using (can_see_customer(id));
-create policy customers_admin on public.customers for all
-  using (is_admin(organization_id)) with check (is_admin(organization_id));
+create policy customers_office on public.customers for all
+  using (is_office(organization_id)) with check (is_office(organization_id));
 
 create policy products_select on public.products for select using (is_member(organization_id));
-create policy products_admin on public.products for all
-  using (is_admin(organization_id)) with check (is_admin(organization_id));
+create policy products_office on public.products for all
+  using (is_office(organization_id)) with check (is_office(organization_id));
 
 create policy barcodes_select on public.product_barcodes for select using (is_member(organization_id));
-create policy barcodes_admin on public.product_barcodes for all
-  using (is_admin(organization_id)) with check (is_admin(organization_id));
+create policy barcodes_office on public.product_barcodes for all
+  using (is_office(organization_id)) with check (is_office(organization_id));
 
-create policy qr_admin on public.quote_requests for all
-  using (is_admin(organization_id)) with check (is_admin(organization_id));
-create policy quotes_admin on public.quotes for all
-  using (is_admin(organization_id)) with check (is_admin(organization_id));
-create policy quote_lines_admin on public.quote_lines for all
-  using (is_admin(organization_id)) with check (is_admin(organization_id));
+-- Saapuneet pyynnöt ovat yhteisiä: myyjä tekee tarjouksen, työnjohto voi luoda työn suoraan.
+create policy qr_office on public.quote_requests for all
+  using (can_quote(organization_id) or can_dispatch(organization_id))
+  with check (can_quote(organization_id) or can_dispatch(organization_id));
+create policy quotes_sales on public.quotes for all
+  using (can_quote(organization_id)) with check (can_quote(organization_id));
+create policy quote_lines_sales on public.quote_lines for all
+  using (can_quote(organization_id)) with check (can_quote(organization_id));
 
 create policy jobs_select on public.jobs for select using (can_see_job(id));
-create policy jobs_admin on public.jobs for all
-  using (is_admin(organization_id)) with check (is_admin(organization_id));
+create policy jobs_dispatch on public.jobs for all
+  using (can_dispatch(organization_id)) with check (can_dispatch(organization_id));
 
 create policy visits_select on public.job_visits for select
-  using (is_admin(organization_id) or (assigned_to = auth.uid() and is_member(organization_id)));
-create policy visits_admin on public.job_visits for all
-  using (is_admin(organization_id)) with check (is_admin(organization_id));
+  using (can_dispatch(organization_id) or (assigned_to = auth.uid() and is_field(organization_id)));
+create policy visits_dispatch on public.job_visits for all
+  using (can_dispatch(organization_id)) with check (can_dispatch(organization_id));
 
 create policy status_events_select on public.job_status_events for select using (can_see_job(job_id));
 create policy extra_work_select on public.job_extra_work for select using (can_see_job(job_id));
 
 create policy job_materials_select on public.job_materials for select using (can_see_job(job_id));
-create policy job_materials_admin on public.job_materials for all
-  using (is_admin(organization_id)) with check (is_admin(organization_id));
+create policy job_materials_dispatch on public.job_materials for all
+  using (can_dispatch(organization_id)) with check (can_dispatch(organization_id));
 
 create policy picks_select on public.material_picks for select using (
   exists (select 1 from public.job_materials jm where jm.id = job_material_id and can_see_job(jm.job_id))
 );
 create policy usage_select on public.material_usage for select using (can_see_job(job_id));
 create policy scans_select on public.material_scans for select
-  using (is_admin(organization_id) or scanned_by = auth.uid());
+  using (can_dispatch(organization_id) or scanned_by = auth.uid());
 
 create policy time_select on public.time_entries for select
-  using (is_admin(organization_id) or user_id = auth.uid());
+  using (can_dispatch(organization_id) or user_id = auth.uid());
 
 create policy reports_select on public.job_reports for select using (can_see_job(job_id));
 
@@ -633,13 +709,13 @@ create policy attachments_insert on public.job_attachments for insert
   with check (can_see_job(job_id) and created_by = auth.uid());
 
 create policy shifts_select on public.shifts for select
-  using (is_admin(organization_id) or user_id = auth.uid());
+  using (can_dispatch(organization_id) or user_id = auth.uid());
 
 create policy pings_select on public.location_pings for select
-  using (is_admin(organization_id) or user_id = auth.uid());
+  using (can_dispatch(organization_id) or user_id = auth.uid());
 create policy pings_insert on public.location_pings for insert with check (
   user_id = auth.uid()
-  and is_member(organization_id)
+  and is_field(organization_id)
   and exists (
     select 1 from public.shifts s
     where s.id = shift_id and s.user_id = auth.uid() and s.ended_at is null
@@ -652,11 +728,28 @@ create policy audit_admin on public.audit_events for select using (is_admin(orga
 -- RPC: sisäiset apurit
 -- ---------------------------------------------------------------------------
 
+-- Jäsen, jolla on käytössään jokin moduuli (toimisto tai kenttä).
 create function public._require_member(p_org uuid) returns void
 language plpgsql stable security definer set search_path = public as $$
 begin
-  if auth.uid() is null or not is_member(p_org) then
+  if auth.uid() is null or not is_member(p_org) or not (is_office(p_org) or is_field(p_org)) then
     raise exception 'Ei oikeutta' using errcode = '42501';
+  end if;
+end $$;
+
+create function public._require_dispatch(p_org uuid) returns void
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if auth.uid() is null or not can_dispatch(p_org) then
+    raise exception 'Vain työnjohdolla on oikeus tähän (Huoltoputki-moduuli)' using errcode = '42501';
+  end if;
+end $$;
+
+create function public._require_quote(p_org uuid) returns void
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if auth.uid() is null or not can_quote(p_org) then
+    raise exception 'Vain myyjällä on oikeus tähän (Tarjouslaskenta-moduuli)' using errcode = '42501';
   end if;
 end $$;
 
@@ -664,7 +757,7 @@ create function public._require_admin(p_org uuid) returns void
 language plpgsql stable security definer set search_path = public as $$
 begin
   if auth.uid() is null or not is_admin(p_org) then
-    raise exception 'Vain työnjohdolla on oikeus tähän' using errcode = '42501';
+    raise exception 'Vain pääkäyttäjällä on oikeus tähän' using errcode = '42501';
   end if;
 end $$;
 
@@ -690,7 +783,7 @@ create function public._set_job_status(p_job public.jobs, p_to text, p_note text
 returns void language plpgsql security definer set search_path = public as $$
 declare
   v_ok boolean;
-  v_admin boolean := is_admin(p_job.organization_id);
+  v_admin boolean := can_dispatch(p_job.organization_id);
 begin
   if p_job.status = p_to then
     return;
@@ -749,7 +842,7 @@ declare
   v_customer uuid := p_customer_id;
   v_item jsonb;
 begin
-  perform _require_admin(p_org);
+  perform _require_dispatch(p_org);
   select id into v_job_id from jobs where create_event_id = p_event_id;
   if found then
     return v_job_id;
@@ -799,7 +892,7 @@ declare v_q quotes;
 begin
   select * into v_q from quotes where id = p_quote_id for update;
   if not found then raise exception 'Tarjousta ei löydy'; end if;
-  perform _require_admin(v_q.organization_id);
+  perform _require_quote(v_q.organization_id);
   if v_q.status = 'accepted' then return; end if;
   if v_q.status = 'rejected' then raise exception 'Hylättyä tarjousta ei voi hyväksyä'; end if;
   update quotes set status = 'accepted', accepted_at = now() where id = p_quote_id;
@@ -823,7 +916,12 @@ declare
 begin
   select * into v_q from quotes where id = p_quote_id for update;
   if not found then raise exception 'Tarjousta ei löydy'; end if;
-  perform _require_admin(v_q.organization_id);
+  -- Vaatii molemmat moduulit; myyjä, työnjohto tai pääkäyttäjä.
+  if auth.uid() is null
+     or not (has_module(v_q.organization_id, 'quotes') and has_module(v_q.organization_id, 'service'))
+     or not (can_quote(v_q.organization_id) or can_dispatch(v_q.organization_id)) then
+    raise exception 'Työmääräimen luonti vaatii Tarjouslaskenta- ja Huoltoputki-moduulit' using errcode = '42501';
+  end if;
   if v_q.status <> 'accepted' then
     raise exception 'Vain hyväksytystä tarjouksesta voi luoda työn';
   end if;
@@ -875,7 +973,7 @@ declare
 begin
   select * into v_job from jobs where id = p_job_id for update;
   if not found then raise exception 'Työtä ei löydy'; end if;
-  perform _require_admin(v_job.organization_id);
+  perform _require_dispatch(v_job.organization_id);
   if p_user_id is not null and not exists (
     select 1 from organization_members
     where organization_id = v_job.organization_id and user_id = p_user_id and active
@@ -912,7 +1010,7 @@ declare v_v job_visits;
 begin
   select * into v_v from job_visits where id = p_visit_id for update;
   if not found then raise exception 'Käyntiä ei löydy'; end if;
-  perform _require_admin(v_v.organization_id);
+  perform _require_dispatch(v_v.organization_id);
   update job_visits set status = 'cancelled' where id = p_visit_id;
 end $$;
 
@@ -973,7 +1071,7 @@ declare v_t time_entries;
 begin
   select * into v_t from time_entries where event_id = p_start_event_id for update;
   if not found then raise exception 'Ajanottoa ei löydy'; end if;
-  if v_t.user_id <> auth.uid() and not is_admin(v_t.organization_id) then
+  if v_t.user_id <> auth.uid() and not can_dispatch(v_t.organization_id) then
     raise exception 'Ei oikeutta' using errcode = '42501';
   end if;
   update time_entries set
@@ -990,7 +1088,7 @@ declare v_t time_entries;
 begin
   select * into v_t from time_entries where id = p_entry_id for update;
   if not found then raise exception 'Aikakirjausta ei löydy'; end if;
-  if v_t.user_id <> auth.uid() and not is_admin(v_t.organization_id) then
+  if v_t.user_id <> auth.uid() and not can_dispatch(v_t.organization_id) then
     raise exception 'Ei oikeutta' using errcode = '42501';
   end if;
   if coalesce(trim(p_reason), '') = '' then raise exception 'Kerro korjauksen syy'; end if;
@@ -1019,7 +1117,7 @@ begin
   if v_job.status in ('done', 'billable', 'invoiced') then return; end if;
   update time_entries set ended_at = now() where job_id = p_job_id and ended_at is null;
   update job_visits set status = 'done' where job_id = p_job_id and status in ('planned', 'in_progress')
-    and (assigned_to = auth.uid() or is_admin(organization_id));
+    and (assigned_to = auth.uid() or can_dispatch(organization_id));
   if v_job.status in ('draft', 'scheduled') then
     if v_job.status = 'draft' then
       perform _set_job_status(v_job, 'scheduled', null);
@@ -1037,7 +1135,7 @@ declare v_job jobs;
 begin
   select * into v_job from jobs where id = p_job_id for update;
   if not found then raise exception 'Työtä ei löydy'; end if;
-  perform _require_admin(v_job.organization_id);
+  perform _require_dispatch(v_job.organization_id);
   if v_job.status = 'waiting' then
     perform _set_job_status(v_job, 'scheduled', p_reason);
   else
@@ -1052,7 +1150,7 @@ declare v_job jobs;
 begin
   select * into v_job from jobs where id = p_job_id for update;
   if not found then raise exception 'Työtä ei löydy'; end if;
-  perform _require_admin(v_job.organization_id);
+  perform _require_dispatch(v_job.organization_id);
   if exists (select 1 from job_extra_work where job_id = p_job_id and status = 'pending') then
     raise exception 'Työssä on käsittelemättömiä lisätöitä';
   end if;
@@ -1064,7 +1162,7 @@ language plpgsql security definer set search_path = public as $$
 declare v_job jobs; v_n int := 0;
 begin
   for v_job in select * from jobs where id = any(p_job_ids) and status = 'billable' for update loop
-    perform _require_admin(v_job.organization_id);
+    perform _require_dispatch(v_job.organization_id);
     perform _set_job_status(v_job, 'invoiced', null);
     v_n := v_n + 1;
   end loop;
@@ -1093,7 +1191,7 @@ declare v_e job_extra_work;
 begin
   select * into v_e from job_extra_work where id = p_id for update;
   if not found then raise exception 'Lisätyötä ei löydy'; end if;
-  perform _require_admin(v_e.organization_id);
+  perform _require_dispatch(v_e.organization_id);
   update job_extra_work set status = case when p_approve then 'approved' else 'rejected' end,
          decided_by = auth.uid(), decided_at = now()
   where id = p_id;
@@ -1175,7 +1273,7 @@ begin
   values (p_org, p_product_id, p_code, normalize_barcode(p_code), coalesce(p_multiplier, 1), auth.uid())
   on conflict (organization_id, normalized_code) do update
     set product_id = excluded.product_id, multiplier = excluded.multiplier
-    where is_admin(p_org); -- asentaja ei voi ylikirjoittaa olemassa olevaa liitosta
+    where is_office(p_org); -- asentaja ei voi ylikirjoittaa olemassa olevaa liitosta
   perform _audit(p_org, 'link_barcode', 'product', p_product_id, jsonb_build_object('code', p_code));
 end $$;
 
@@ -1268,7 +1366,9 @@ create function public.start_shift(p_org uuid) returns uuid
 language plpgsql security definer set search_path = public as $$
 declare v_id uuid;
 begin
-  perform _require_member(p_org);
+  if auth.uid() is null or not (is_field(p_org) or can_dispatch(p_org)) then
+    raise exception 'Vuoro vaatii Huoltoputki-moduulin' using errcode = '42501';
+  end if;
   select id into v_id from shifts where user_id = auth.uid() and ended_at is null;
   if found then return v_id; end if;
   insert into shifts (organization_id, user_id) values (p_org, auth.uid()) returning id into v_id;
@@ -1303,6 +1403,8 @@ end $$;
 -- Sisäiset apurit eivät ole suoraan kutsuttavissa selaimesta.
 revoke execute on function public._require_member(uuid) from public, anon, authenticated;
 revoke execute on function public._require_admin(uuid) from public, anon, authenticated;
+revoke execute on function public._require_dispatch(uuid) from public, anon, authenticated;
+revoke execute on function public._require_quote(uuid) from public, anon, authenticated;
 revoke execute on function public._require_job(uuid) from public, anon, authenticated;
 revoke execute on function public._audit(uuid, text, text, uuid, jsonb) from public, anon, authenticated;
 revoke execute on function public._set_job_status(public.jobs, text, text) from public, anon, authenticated;

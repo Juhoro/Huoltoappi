@@ -1,6 +1,6 @@
 // Asentajan saneluraportti -> selkeä, jäsennelty työraportti. Asentaja tarkistaa ja vahvistaa.
 import { claudeJson } from '../_shared/claude.ts'
-import { HttpError, handler, json, requireUser, str } from '../_shared/http.ts'
+import { HttpError, handler, json, requirePerm, requireUser, str } from '../_shared/http.ts'
 
 const list = { type: 'array', items: { type: 'string' } }
 const schema = {
@@ -34,7 +34,8 @@ Korjaa ilmeiset puheentunnistusvirheet alan termeiksi (esim. "vikavirta suoja" -
 
 Deno.serve(
   handler(async (req, body) => {
-    await requireUser(req)
+    const { client } = await requireUser(req)
+    await requirePerm(client, str(body.orgId, 64), 'field', 'dispatch')
     const text = str(body.text, 8000)
     if (text.length < 3) throw new HttpError('Raportti on tyhjä', 400)
     const jobTitle = str(body.jobTitle, 200)

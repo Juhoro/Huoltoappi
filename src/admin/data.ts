@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase, type Tables } from '../lib/supabase'
 
-export type Member = { user_id: string; role: string; active: boolean; full_name: string; color: string; phone: string | null }
+export type Member = { user_id: string; roles: string[]; active: boolean; full_name: string; color: string; phone: string | null; avatar: string | null }
 
 export function useMembers(orgId: string) {
   const [members, setMembers] = useState<Member[]>([])
   const load = useCallback(async () => {
     const { data } = await supabase
       .from('organization_members')
-      .select('user_id, role, active, profiles(full_name, color, phone)')
+      .select('user_id, roles, active, profiles(full_name, color, phone, avatar)')
       .eq('organization_id', orgId)
     setMembers(
       (data ?? [])
         .map((m) => {
-          const p = m.profiles as unknown as Pick<Tables<'profiles'>, 'full_name' | 'color' | 'phone'> | null
-          return { user_id: m.user_id, role: m.role, active: m.active, full_name: p?.full_name ?? '?', color: p?.color ?? '#0e7490', phone: p?.phone ?? null }
+          const p = m.profiles as unknown as Pick<Tables<'profiles'>, 'full_name' | 'color' | 'phone' | 'avatar'> | null
+          return { user_id: m.user_id, roles: m.roles, active: m.active, full_name: p?.full_name ?? '?', color: p?.color ?? '#0e7490', phone: p?.phone ?? null, avatar: p?.avatar ?? null }
         })
         .sort((a, b) => a.full_name.localeCompare(b.full_name, 'fi')),
     )
@@ -22,7 +22,8 @@ export function useMembers(orgId: string) {
   useEffect(() => {
     void load()
   }, [load])
-  return { members, installers: members.filter((m) => m.active), reload: load }
+  // Asentajat = aktiiviset käyttäjät, joilla on asentajan rooli (myös esim. asentava työnjohtaja).
+  return { members, installers: members.filter((m) => m.active && m.roles.includes('installer')), reload: load }
 }
 
 /** Kuuntelee taulumuutoksia ja kutsuu reloadia (viivästettynä, jotta purskeet yhdistyvät). */

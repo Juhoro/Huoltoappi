@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthProvider'
+import { IS_SINGLE } from './lib/config'
 import { Button, Spinner } from './components/ui'
 import { FinishJob } from './installer/FinishJob'
 import { InstallerLayout } from './installer/InstallerLayout'
@@ -28,27 +29,67 @@ const Requests = lazy(() => named(import('./admin/Requests'), 'Requests'))
 const RequestView = lazy(() => named(import('./admin/Requests'), 'RequestView'))
 const Team = lazy(() => named(import('./admin/Team'), 'Team'))
 const TestCodes = lazy(() => named(import('./pages/TestCodes'), 'TestCodes'))
+const Quotes = lazy(() => named(import('./admin/Quotes'), 'Quotes'))
+const PriceLists = lazy(() => named(import('./admin/PriceLists'), 'PriceLists'))
+const PriceListView = lazy(() => named(import('./admin/PriceLists'), 'PriceListView'))
+const WorkPackages = lazy(() => named(import('./admin/WorkPackages'), 'WorkPackages'))
+const Customers = lazy(() => named(import('./admin/Customers'), 'Customers'))
+const CustomerView = lazy(() => named(import('./admin/CustomerView'), 'CustomerView'))
+const Settings = lazy(() => named(import('./admin/Settings'), 'Settings'))
+const Platform = lazy(() => named(import('./pages/Platform'), 'Platform'))
+const PublicQuote = lazy(() => named(import('./pages/PublicQuote'), 'PublicQuote'))
+const Setup = lazy(() => named(import('./pages/Setup'), 'Setup'))
 
-function RequireAuth({ children, admin }: { children: ReactNode; admin?: boolean }) {
-  const { session, loading, role, org, signOut } = useAuth()
+type Need = 'office' | 'quote' | 'requests' | 'billing' | 'dispatch' | 'field' | 'admin' | 'platform'
+
+function NoAccess({ text }: { text: string }) {
+  const { signOut } = useAuth()
+  return (
+    <div className="mx-auto max-w-md p-8 text-center">
+      <p className="mb-4">{text}</p>
+      <Button onClick={() => void signOut()}>Kirjaudu ulos</Button>
+    </div>
+  )
+}
+
+/** Valikot ja reitit oikeuksien mukaan. Sama tarkistus tehdään aina myös tietokannassa. */
+function RequireAuth({ children, need }: { children: ReactNode; need?: Need }) {
+  const { session, loading, org, perms, platformAdmin } = useAuth()
   if (loading) return <Spinner />
   if (!session) return <Navigate to="/kirjaudu" replace />
-  if (!org || !role) {
-    return (
-      <div className="mx-auto max-w-md p-8 text-center">
-        <p className="mb-4">Käyttäjätunnustasi ei ole liitetty mihinkään yritykseen. Pyydä työnjohtoa lisäämään sinut.</p>
-        <Button onClick={() => void signOut()}>Kirjaudu ulos</Button>
-      </div>
-    )
+  if (need === 'platform') return platformAdmin ? <>{children}</> : <Navigate to="/" replace />
+  if (!org) {
+    if (platformAdmin) return <Navigate to="/yllapito" replace />
+    return <NoAccess text="Käyttäjätunnustasi ei ole liitetty mihinkään yritykseen. Pyydä pääkäyttäjää lisäämään sinut." />
   }
-  if (admin && role !== 'admin') return <Navigate to="/asentaja" replace />
+  if (!perms.office && !perms.field) {
+    return <NoAccess text="Sinulla ei ole käyttöoikeutta yrityksen ostamiin moduuleihin. Pyydä pääkäyttäjää tarkistamaan roolisi tai lisenssi." />
+  }
+  if (need && !perms[need]) return <Navigate to="/" replace />
   return <>{children}</>
 }
 
-function Home() {
-  const { role } = useAuth()
-  return <Navigate to={role === 'admin' ? '/hallinta' : '/asentaja'} replace />
+/** Ensimmäinen näkymä oikeuksien mukaan. */
+function homePath(p: { dispatch: boolean; quote: boolean; office: boolean; field: boolean }) {
+  // Työnjohto aloittaa tilannekuvasta, kentällä työskentelevä (myös asentaja + myyjä) omista töistään.
+  if (p.dispatch) return '/hallinta'
+  if (p.field) return '/asentaja'
+  if (p.quote) return '/hallinta/tarjoukset'
+  if (p.office) return '/hallinta/tiimi'
+  return '/kirjaudu'
 }
+
+function Home() {
+  const { perms } = useAuth()
+  return <Navigate to={homePath(perms)} replace />
+}
+
+function OfficeHome() {
+  const { perms } = useAuth()
+  return perms.dispatch ? <Dashboard /> : <Navigate to={homePath({ ...perms, field: false })} replace />
+}
+
+const gate = (need: Need, el: ReactNode) => <RequireAuth need={need}>{el}</RequireAuth>
 
 export default function App() {
   return (
@@ -58,6 +99,8 @@ export default function App() {
         <Routes>
           <Route path="/kirjaudu" element={<Login />} />
           <Route path="/pyynto/:slug" element={<PublicRequest />} />
+          <Route path="/tarjous/:token" element={<PublicQuote />} />
+          <Route path="/asennus" element={<Setup />} />
           <Route
             path="/"
             element={
@@ -74,47 +117,35 @@ export default function App() {
               </RequireAuth>
             }
           />
-          <Route
-            path="/asentaja"
-            element={
-              <RequireAuth>
-                <InstallerLayout />
-              </RequireAuth>
-            }
-          >
+          {/* Ohjelman ylläpito vain yhteisessä palvelussa; omassa asennuksessa pääkäyttäjä hallitsee kaiken. */}
+          {!IS_SINGLE && <Route path="/yllapito" element={gate('platform', <Platform />)} />}
+          <Route path="/asentaja" element={gate('field', <InstallerLayout />)}>
             <Route index element={<Today />} />
             <Route path="tyo/:id" element={<JobDetail />} />
             <Route path="tyo/:id/valmis" element={<FinishJob />} />
             <Route path="tukku" element={<Wholesale />} />
             <Route path="mina" element={<Me />} />
           </Route>
-          <Route
-            path="/hallinta/tarjoukset/:id/tulosta"
-            element={
-              <RequireAuth admin>
-                <QuotePrint />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/hallinta"
-            element={
-              <RequireAuth admin>
-                <AdminLayout />
-              </RequireAuth>
-            }
-          >
-            <Route index element={<Dashboard />} />
-            <Route path="suunnittelu" element={<Planner />} />
-            <Route path="tyot" element={<Jobs />} />
-            <Route path="tyot/uusi" element={<NewJob />} />
-            <Route path="tyot/:id" element={<JobView />} />
-            <Route path="pyynnot" element={<Requests />} />
-            <Route path="pyynnot/:id" element={<RequestView />} />
-            <Route path="tarjoukset/:id" element={<QuoteEditor />} />
-            <Route path="laskutus" element={<Billing />} />
+          <Route path="/hallinta/tarjoukset/:id/tulosta" element={gate('quote', <QuotePrint />)} />
+          <Route path="/hallinta" element={gate('office', <AdminLayout />)}>
+            <Route index element={<OfficeHome />} />
+            <Route path="suunnittelu" element={gate('dispatch', <Planner />)} />
+            <Route path="tyot" element={gate('dispatch', <Jobs />)} />
+            <Route path="tyot/uusi" element={gate('dispatch', <NewJob />)} />
+            <Route path="tyot/:id" element={gate('dispatch', <JobView />)} />
+            <Route path="laskutus" element={gate('billing', <Billing />)} />
+            <Route path="pyynnot" element={gate('requests', <Requests />)} />
+            <Route path="pyynnot/:id" element={gate('requests', <RequestView />)} />
+            <Route path="tarjoukset" element={gate('quote', <Quotes />)} />
+            <Route path="tarjoukset/:id" element={gate('quote', <QuoteEditor />)} />
+            <Route path="hinnastot" element={gate('office', <PriceLists />)} />
+            <Route path="hinnastot/:id" element={gate('office', <PriceListView />)} />
+            <Route path="tyopaketit" element={gate('quote', <WorkPackages />)} />
+            <Route path="asiakkaat" element={<Customers />} />
+            <Route path="asiakkaat/:id" element={<CustomerView />} />
             <Route path="tuotteet" element={<Products />} />
-            <Route path="tiimi" element={<Team />} />
+            <Route path="tiimi" element={gate('admin', <Team />)} />
+            <Route path="asetukset" element={gate('admin', <Settings />)} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

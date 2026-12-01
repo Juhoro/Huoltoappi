@@ -18,6 +18,7 @@ export type VisitJob = {
   status: string
   waiting_reason: string | null
   estimated_hours: number | null
+  completed_at: string | null
 }
 
 export type MyVisit = {
@@ -48,7 +49,7 @@ export function useMyVisits(userId: string) {
     const { data, error } = await supabase
       .from('job_visits')
       .select(
-        'id, visit_date, start_time, duration_minutes, sort, status, job:jobs(id, title, description, address, city, lat, lng, contact_name, contact_phone, priority, status, waiting_reason, estimated_hours)',
+        'id, visit_date, start_time, duration_minutes, sort, status, job:jobs(id, title, description, address, city, lat, lng, contact_name, contact_phone, priority, status, waiting_reason, estimated_hours, completed_at)',
       )
       .eq('assigned_to', userId)
       .neq('status', 'cancelled')
@@ -66,7 +67,9 @@ export function useMyVisits(userId: string) {
       return
     }
     const rows = (data ?? []).filter((v) => v.job) as unknown as Omit<MyVisit, 'readiness'>[]
-    const visible = rows.filter((v) => v.visit_date >= today || (ACTIVE.includes(v.job.status) && v.status !== 'done'))
+    // Valmis työ näkyy valmistumispäivän loppuun (päivän vaihtuessa se poistuu, vaikka käynti olisi tuleva).
+    const doneToday = (v: (typeof rows)[number]) => !!v.job.completed_at && isoDate(new Date(v.job.completed_at)) === today
+    const visible = rows.filter((v) => (ACTIVE.includes(v.job.status) ? v.visit_date >= today || v.status !== 'done' : doneToday(v)))
     const ids = [...new Set(visible.map((v) => v.job.id))]
     const { data: ready } = ids.length
       ? await supabase.from('job_readiness').select('job_id, readiness').in('job_id', ids)
@@ -81,12 +84,24 @@ export function useMyVisits(userId: string) {
 
   useEffect(() => {
     void load()
+    // Päivän vaihtuessa (tai sovellukseen palatessa) lista päivittyy.
+    let day = isoDate()
+    const tick = () => {
+      if (document.visibilityState === 'visible' && isoDate() !== day) {
+        day = isoDate()
+        void load()
+      }
+    }
+    const timer = setInterval(tick, 60_000)
+    document.addEventListener('visibilitychange', tick)
     const ch = supabase
       .channel(`my-visits-${userId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'job_visits', filter: `assigned_to=eq.${userId}` }, () => void load())
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'jobs' }, () => void load())
       .subscribe()
     return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
       void supabase.removeChannel(ch)
     }
   }, [load, userId])

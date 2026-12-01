@@ -2,23 +2,31 @@
 import tailwindcss from '@tailwindcss/vite'
 import basicSsl from '@vitejs/plugin-basic-ssl'
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 // HTTPS=1 npm run dev -- --host  -> testaus puhelimella (kamera, mikrofoni ja sijainti vaativat HTTPS:n)
 const https = process.env.HTTPS === '1'
 
+// Sovelluksen nimi asennuksen ympäristömuuttujasta (oma kopio voi käyttää omaa nimeään).
+const env = loadEnv(process.env.NODE_ENV === 'production' ? 'production' : 'development', process.cwd(), 'VITE_')
+const APP_NAME = env.VITE_APP_NAME || 'Huoltoputki'
+const htmlTitle: Plugin = { name: 'app-title', transformIndexHtml: (html) => html.replace(/<title>.*<\/title>/, `<title>${APP_NAME}</title>`) }
+
 export default defineConfig({
+  // PDF-kirjasto ladataan dynaamisesti; esioptimointi estää kehityspalvelimen kesken lähetyksen tekemän uudelleenlatauksen.
+  optimizeDeps: { include: ['pdfjs-dist', 'docxtemplater', 'pizzip', '@react-pdf/renderer'] },
   plugins: [
     react(),
+    htmlTitle,
     tailwindcss(),
     ...(https ? [basicSsl()] : []),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg'],
       manifest: {
-        name: 'Huoltoputki',
-        short_name: 'Huoltoputki',
+        name: APP_NAME,
+        short_name: APP_NAME,
         description: 'Sähkö- ja LVI-huollon työnohjaus',
         lang: 'fi',
         theme_color: '#0f172a',
@@ -44,6 +52,6 @@ export default defineConfig({
       },
     }),
   ],
-  server: { port: 5173 },
+  server: { port: 5180, strictPort: true },
   test: { environment: 'node', include: ['src/**/*.test.ts'] },
 })

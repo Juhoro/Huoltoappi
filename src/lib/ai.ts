@@ -24,16 +24,32 @@ export type ParsedRequest = {
 }
 
 export type QuoteSuggestion = {
-  lines: { product_id: string; qty: number; reason: string }[]
+  lines: {
+    product_id: string
+    qty: number
+    reason: string
+    uncertain: boolean
+    /** Palvelimen hinnoittelusäännöillä (price_for), ei tekoälyn arvio. */
+    unit_price: number | null
+    unit_cost: number | null
+    price_source: string
+  }[]
   labor_hours: number
+  requirements: string[]
+  unclear: string[]
   notes: string
 }
 
 export type AiResult<T> = { ok: true; data: T } | { ok: false; reason: string }
 
-async function call<T>(fn: string, body: Record<string, unknown>): Promise<AiResult<T>> {
+const TIMEOUT_MS = 25_000
+
+async function call<T>(fn: string, body: Record<string, unknown>, timeoutMs = TIMEOUT_MS): Promise<AiResult<T>> {
   try {
-    const { data, error } = await supabase.functions.invoke(fn, { body })
+    // Aikaraja: kentällä ei jäädä odottamaan vastausta, jota ei tule (katkennut yhteys tai palvelu).
+    const timeout = new Promise<{ data: null; error: Error }>((res) => setTimeout(() => res({ data: null, error: new Error('timeout') }), timeoutMs))
+    const { data, error } = await Promise.race([supabase.functions.invoke(fn, { body }), timeout])
+    if (error instanceof Error && error.message === 'timeout') return { ok: false, reason: 'Tekoälypalvelu ei vastannut ajoissa' }
     if (error) {
       let reason = 'Tekoälypalvelu ei vastannut'
       try {
@@ -52,13 +68,17 @@ async function call<T>(fn: string, body: Record<string, unknown>): Promise<AiRes
   }
 }
 
-export const structureReport = (text: string, jobTitle: string) =>
-  call<StructuredReport>('structure-report', { text, jobTitle })
+export const structureReport = (orgId: string, text: string, jobTitle: string) =>
+  call<StructuredReport>('structure-report', { orgId, text, jobTitle })
 
-export const parseRequest = (text: string) => call<ParsedRequest>('parse-request', { text })
+export const parseRequest = (orgId: string, text: string) => call<ParsedRequest>('parse-request', { orgId, text })
 
 export const suggestQuote = (orgId: string, description: string) =>
   call<QuoteSuggestion>('suggest-quote', { orgId, description })
+
+export type SeenProduct = { label: string; qty: number; uncertain: boolean; need_index: number | null; exact: boolean; products: { id: string; name: string; sku: string | null; unit: string }[] }
+/** Tukkuhaun valokuva -> tuote-ehdotukset. Kuvan käsittely kestää muita kutsuja kauemmin. */
+export const recognizeProducts = (orgId: string, image: string, needs: string[]) => call<{ items: SeenProduct[] }>('recognize-products', { orgId, image, needs }, 60_000)
 
 export const geocode = (address: string, city: string) =>
   call<{ lat: number; lng: number; display_name: string } | null>('geocode', { address, city })

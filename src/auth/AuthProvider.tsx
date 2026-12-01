@@ -1,9 +1,11 @@
 import type { Session } from '@supabase/supabase-js'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { brandUrl } from '../lib/branding'
 import { clearLocalData } from '../lib/offline'
+import { activeModules, computePerms, NO_FEATURES, NO_PERMS, type Entitlement, type Features, type Perms } from '../lib/perms'
 import { supabase, type Tables } from '../lib/supabase'
-
-type Role = 'admin' | 'installer'
+import { applyFont } from '../lib/fonts'
+import { applyFavicon, applyTheme } from '../lib/theme'
 
 type AuthState = {
   loading: boolean
@@ -11,7 +13,10 @@ type AuthState = {
   userId: string | null
   profile: Tables<'profiles'> | null
   org: Tables<'organizations'> | null
-  role: Role | null
+  perms: Perms
+  entitlements: Entitlement[]
+  /** Ohjelman toimittajan ylläpitäjä (lisenssit) */
+  platformAdmin: boolean
   signOut: () => Promise<void>
   reload: () => Promise<void>
 }
@@ -23,23 +28,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [profile, setProfile] = useState<Tables<'profiles'> | null>(null)
   const [org, setOrg] = useState<Tables<'organizations'> | null>(null)
-  const [role, setRole] = useState<Role | null>(null)
+  const [perms, setPerms] = useState<Perms>(NO_PERMS)
+  const [entitlements, setEntitlements] = useState<Entitlement[]>([])
+  const [platformAdmin, setPlatformAdmin] = useState(false)
 
   async function loadMembership(userId: string) {
-    const [{ data: p }, { data: m }] = await Promise.all([
+    const [{ data: p }, { data: m }, { data: pa }] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
       supabase
         .from('organization_members')
-        .select('role, organizations(*)')
+        .select('roles, organizations(*)')
         .eq('user_id', userId)
         .eq('active', true)
         .order('created_at')
         .limit(1)
         .maybeSingle(),
+      supabase.from('platform_admins').select('user_id').eq('user_id', userId).maybeSingle(),
     ])
+    const o = (m?.organizations as Tables<'organizations'> | null) ?? null
+    let ents: Entitlement[] = []
+    if (o) {
+      const { data: e } = await supabase.from('module_entitlements').select('module, valid_from, valid_until').eq('organization_id', o.id)
+      ents = e ?? []
+    }
     setProfile(p ?? null)
-    setOrg((m?.organizations as Tables<'organizations'> | null) ?? null)
-    setRole((m?.role as Role | undefined) ?? null)
+    setOrg(o)
+    setEntitlements(ents)
+    // Paketin ominaisuudet (brändi, oma posti, kanavat …) samalla säännöllä kuin palvelimella.
+    let features = NO_FEATURES
+    if (o) {
+      const { data: f } = await supabase.rpc('my_features', { p_org: o.id })
+      if (f) features = { ...NO_FEATURES, ...(f as Partial<Features>) }
+    }
+    setPerms(o ? computePerms(m?.roles ?? [], activeModules(ents), features) : NO_PERMS)
+    setPlatformAdmin(!!pa)
+    // Teema vaihtuu aina organisaation mukana; ilman organisaatiota palataan oletukseen.
+    // Yrityksen ilme vain, jos brändäys kuuluu pakettiin (tiedot säilyvät, vaikka paketti vaihtuu).
+    applyTheme(features.branding ? (o?.brand_color ?? null) : null)
+    applyFont(features.branding ? o?.font : null, features.branding ? o?.font_scale : null)
+    applyFavicon(features.branding ? brandUrl(o?.icon_path) : null)
   }
 
   useEffect(() => {
@@ -60,7 +87,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event === 'SIGNED_OUT') {
         setProfile(null)
         setOrg(null)
-        setRole(null)
+        setPerms(NO_PERMS)
+        setEntitlements([])
+        setPlatformAdmin(false)
+        applyTheme(null)
+        applyFont()
+        applyFavicon(null)
       }
     })
     return () => {
@@ -75,7 +107,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     userId: session?.user.id ?? null,
     profile,
     org,
-    role,
+    perms,
+    entitlements,
+    platformAdmin,
     signOut: async () => {
       await supabase.rpc('end_shift').then(
         () => undefined,
@@ -100,7 +134,7 @@ export function useAuth(): AuthState {
 
 /** Kirjautuneen käyttäjän organisaatio (sivuilla, jotka vaativat sen). */
 export function useOrg() {
-  const { org, userId, role, profile } = useAuth()
-  if (!org || !userId || !role) throw new Error('Organisaatio puuttuu')
-  return { org, orgId: org.id, userId, role, profile }
+  const { org, userId, perms, profile, entitlements } = useAuth()
+  if (!org || !userId) throw new Error('Organisaatio puuttuu')
+  return { org, orgId: org.id, userId, perms, profile, entitlements }
 }

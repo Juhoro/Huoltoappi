@@ -45,7 +45,7 @@ declare
 begin
   select * into v_job from jobs where id = p_job_id for update;
   if not found then raise exception 'Työtä ei löydy'; end if;
-  perform _require_admin(v_job.organization_id);
+  perform _require_dispatch(v_job.organization_id);
   if p_user_id is not null and not exists (
     select 1 from organization_members
     where organization_id = v_job.organization_id and user_id = p_user_id and active
@@ -90,7 +90,7 @@ declare v_v job_visits;
 begin
   select * into v_v from job_visits where id = p_visit_id for update;
   if not found then raise exception 'Käyntiä ei löydy'; end if;
-  perform _require_admin(v_v.organization_id);
+  perform _require_dispatch(v_v.organization_id);
   update job_visits set start_time = p_start_time, duration_minutes = p_duration_minutes where id = p_visit_id;
 end $$;
 

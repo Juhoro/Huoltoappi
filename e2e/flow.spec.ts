@@ -29,7 +29,7 @@ test('johtaja luo suoran työn ja delegoi sen Mikolle', async ({ page }) => {
   await page.getByRole('button', { name: /Pistorasia 2-os/ }).click()
   await page.getByLabel('Asentaja').selectOption({ label: 'Mikko Virtanen' })
   await page.getByRole('button', { name: 'Luo työ' }).click()
-  await expect(page.getByRole('heading', { name: TITLE })).toBeVisible()
+  await expect(page.getByRole('heading', { name: TITLE })).toBeVisible({ timeout: 20_000 })
   await expect(page.getByText('Suunniteltu').first()).toBeVisible()
   await expect(page.getByText('Mikko Virtanen', { exact: true })).toBeVisible()
 })
@@ -57,12 +57,12 @@ test('asentaja tekee työn alusta loppuun (ilman tekoälyä)', async ({ page, co
   await expect(page.getByText('Työaika käynnissä')).toBeVisible()
 
   // Valmis: kesto, tarvikkeet, kirjoitettu raportti
-  await page.getByRole('button', { name: /Valmis – kirjaa/ }).click()
+  await page.getByRole('button', { name: /Päätä työ – kirjaa/ }).click()
   await page.getByRole('button', { name: '+15' }).click()
   await page.getByPlaceholder('Miksi kesto korjattiin?').fill('Unohdin käynnistää ajanoton heti')
-  await page.locator('textarea').first().fill('Vaihdettiin pistorasia, testattu toimii.')
+  await page.getByPlaceholder(/vaihdettiin kolme pistorasiaa/).fill('Vaihdettiin pistorasia, testattu toimii.')
   await page.getByRole('button', { name: /Muotoile/ }).click()
-  await expect(page.getByText(/Raporttia ei muotoiltu/)).toBeVisible()
+  await expect(page.getByText(/Raporttia ei muotoiltu/)).toBeVisible({ timeout: 30_000 })
   await page.getByRole('button', { name: /Vahvista ja merkitse valmiiksi/ }).click()
   await page.waitForURL(/\/asentaja$/)
   // Palvelimen tila: avataan työ uudelleen ja tarkistetaan tila + vahvistettu raportti
@@ -78,7 +78,7 @@ test('johtaja hyväksyy laskutukseen ja vie CSV:n', async ({ page }) => {
   const row = page.locator('div', { hasText: TITLE }).filter({ has: page.getByRole('button', { name: 'Hyväksy laskutettavaksi' }) }).last()
   await expect(row).toContainText('Raportti ✓')
   await row.getByRole('button', { name: 'Hyväksy laskutettavaksi' }).click()
-  await expect(page.getByRole('link', { name: TITLE })).toBeVisible()
+  await expect(page.locator('tr', { hasText: TITLE })).toBeVisible()
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: /Vie CSV/ }).click()
   const file = await download

@@ -1,5 +1,14 @@
 -- Huoltoputki demodata (VAIN paikalliseen kehitykseen).
--- Kirjautuminen: johtaja@demo.fi / mikko@demo.fi / sanna@demo.fi / olli@demo.fi, salasana: huolto123
+-- Salasana kaikille: huolto123
+--   Demo Sähkö & LVI Oy (molemmat moduulit):
+--     johtaja@demo.fi  pääkäyttäjä
+--     mikko@demo.fi    asentaja
+--     sanna@demo.fi    asentaja + myyjä
+--     olli@demo.fi     asentaja
+--     myyja@demo.fi    myyjä
+--   Tarjous Oy (vain Tarjouslaskenta):  tarjous@demo.fi  pääkäyttäjä
+--   Huolto Oy (vain Huoltoputki):       huolto@demo.fi   pääkäyttäjä + asentaja
+--   Ohjelman ylläpito (lisenssit):      yllapito@demo.fi
 -- Päivämäärät ovat suhteessa current_dateen, jotta demo on aina "tänään".
 
 -- EAN-13 tarkistenumero (12 numeroa -> 13 numeroa)
@@ -10,15 +19,41 @@ create function pg_temp.ean13(base text) returns text language sql immutable as 
   ) % 10) % 10)::text;
 $$;
 
-insert into public.organizations (id, name, slug)
-values ('11111111-1111-1111-1111-111111111111', 'Demo Sähkö & LVI Oy', 'demo-huolto');
+insert into public.organizations (id, name, slug) values
+  ('11111111-1111-1111-1111-111111111111', 'Demo Sähkö & LVI Oy', 'demo-huolto'),
+  ('33333333-3333-3333-3333-333333333333', 'Tarjous Oy', 'tarjous-oy'),
+  ('44444444-4444-4444-4444-444444444444', 'Huolto Oy', 'huolto-oy');
+
+update public.organizations set
+  business_id = '1234567-8', street = 'Teollisuuskatu 12', postal_code = '00510', postal_city = 'Helsinki',
+  phone = '09 123 4500', email = 'info@demosahko.example', website = 'demosahko.example',
+  iban = 'FI21 1234 5600 0007 85', bic = 'NDEAFIHH', brand_color = '#0e7490',
+  quote_signer_name = 'Jussi Johtaja', quote_signer_title = 'Toimitusjohtaja',
+  mail_from_name = 'Demo Sähkö & LVI Oy', mail_reply_to = 'tarjoukset@demosahko.example',
+  report_footer = 'Kiitos, että valitsitte meidät. Takuu asennustyölle 24 kk.'
+where id = '11111111-1111-1111-1111-111111111111';
+
+-- Paketit: demoyritys = kaikki ominaisuudet, muut näyttävät lukitukset.
+update public.organizations set plan_key = 'brandi' where id = '11111111-1111-1111-1111-111111111111';
+update public.organizations set plan_key = 'perus' where id = '33333333-3333-3333-3333-333333333333';
+update public.organizations set plan_key = 'pro' where id = '44444444-4444-4444-4444-444444444444';
+
+insert into public.module_entitlements (organization_id, module, note) values
+  ('11111111-1111-1111-1111-111111111111', 'quotes', 'Demo: molemmat moduulit'),
+  ('11111111-1111-1111-1111-111111111111', 'service', 'Demo: molemmat moduulit'),
+  ('33333333-3333-3333-3333-333333333333', 'quotes', 'Demo: vain tarjouslaskenta'),
+  ('44444444-4444-4444-4444-444444444444', 'service', 'Demo: vain huoltoputki');
 
 -- Käyttäjät -----------------------------------------------------------------
 with u(id, email, full_name) as (values
   ('aaaaaaaa-0000-0000-0000-000000000001'::uuid, 'johtaja@demo.fi', 'Jussi Johtaja'),
   ('aaaaaaaa-0000-0000-0000-000000000002'::uuid, 'mikko@demo.fi',   'Mikko Virtanen'),
   ('aaaaaaaa-0000-0000-0000-000000000003'::uuid, 'sanna@demo.fi',   'Sanna Putkonen'),
-  ('aaaaaaaa-0000-0000-0000-000000000004'::uuid, 'olli@demo.fi',    'Olli Sähkönen')
+  ('aaaaaaaa-0000-0000-0000-000000000004'::uuid, 'olli@demo.fi',    'Olli Sähkönen'),
+  ('aaaaaaaa-0000-0000-0000-000000000005'::uuid, 'myyja@demo.fi',   'Maija Myyjä'),
+  ('aaaaaaaa-0000-0000-0000-000000000006'::uuid, 'tarjous@demo.fi', 'Tero Tarjooja'),
+  ('aaaaaaaa-0000-0000-0000-000000000007'::uuid, 'huolto@demo.fi',  'Heikki Huoltaja'),
+  ('aaaaaaaa-0000-0000-0000-000000000008'::uuid, 'yllapito@demo.fi', 'Ylläpito')
 )
 insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
                         raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
@@ -39,11 +74,27 @@ update public.profiles set phone = '040 100 0002', color = '#2563eb' where id = 
 update public.profiles set phone = '040 100 0003', color = '#16a34a' where id = 'aaaaaaaa-0000-0000-0000-000000000003';
 update public.profiles set phone = '040 100 0004', color = '#d97706' where id = 'aaaaaaaa-0000-0000-0000-000000000004';
 
-insert into public.organization_members (organization_id, user_id, role) values
-  ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0000-000000000001', 'admin'),
-  ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0000-000000000002', 'installer'),
-  ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0000-000000000003', 'installer'),
-  ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0000-000000000004', 'installer');
+update public.profiles set phone = '040 100 0005', color = '#9333ea' where id = 'aaaaaaaa-0000-0000-0000-000000000005';
+update public.profiles set phone = '040 100 0007', color = '#0891b2' where id = 'aaaaaaaa-0000-0000-0000-000000000007';
+-- Piirretyt demokuvat (public/avatars)
+update public.profiles set avatar = '/avatars/jussi.svg' where id = 'aaaaaaaa-0000-0000-0000-000000000001';
+update public.profiles set avatar = '/avatars/mikko.svg' where id = 'aaaaaaaa-0000-0000-0000-000000000002';
+update public.profiles set avatar = '/avatars/sanna.svg' where id = 'aaaaaaaa-0000-0000-0000-000000000003';
+update public.profiles set avatar = '/avatars/olli.svg' where id = 'aaaaaaaa-0000-0000-0000-000000000004';
+update public.profiles set avatar = '/avatars/maija.svg' where id = 'aaaaaaaa-0000-0000-0000-000000000005';
+update public.profiles set avatar = '/avatars/tero.svg' where id = 'aaaaaaaa-0000-0000-0000-000000000006';
+update public.profiles set avatar = '/avatars/heikki.svg' where id = 'aaaaaaaa-0000-0000-0000-000000000007';
+
+insert into public.organization_members (organization_id, user_id, roles) values
+  ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0000-000000000001', '{admin}'),
+  ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0000-000000000002', '{installer}'),
+  ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0000-000000000003', '{installer,sales}'),
+  ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0000-000000000004', '{installer}'),
+  ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0000-000000000005', '{sales}'),
+  ('33333333-3333-3333-3333-333333333333', 'aaaaaaaa-0000-0000-0000-000000000006', '{admin}'),
+  ('44444444-4444-4444-4444-444444444444', 'aaaaaaaa-0000-0000-0000-000000000007', '{admin,installer}');
+
+insert into public.platform_admins (user_id) values ('aaaaaaaa-0000-0000-0000-000000000008');
 
 -- Tuotteet (sähkö- ja LVI-numerot sekä EAN-koodit ovat demoarvoja) --------------
 insert into public.products (organization_id, name, sku_type, sku, unit, pack_size, price, category)
@@ -249,7 +300,7 @@ insert into public.customers (id, organization_id, name, phone, email, address, 
 insert into public.quotes (id, organization_id, quote_request_id, customer_id, title, description, address, city, status, valid_until, estimated_hours, sent_at, created_by) values
   ('ffffffff-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', 'eeeeeeee-0000-0000-0000-000000000004', 'cccccccc-0000-0000-0000-000000000001',
    'Porraskäytävien LED-valaistus', 'Porraskäytävien A ja B valaisimien vaihto LED-valaisimiin (12 kpl) ja liiketunnistimet (4 kpl).',
-   'Mannerheimintie 100', 'Helsinki', 'sent', current_date + 30, 8, now() - interval '3 days', 'aaaaaaaa-0000-0000-0000-000000000001'),
+   'Mannerheimintie 100', 'Helsinki', 'draft', current_date + 30, 8, null, 'aaaaaaaa-0000-0000-0000-000000000001'),
   ('ffffffff-0000-0000-0000-000000000002', '11111111-1111-1111-1111-111111111111', 'eeeeeeee-0000-0000-0000-000000000001', 'cccccccc-0000-0000-0000-000000000008',
    'Kylpyhuoneen putkityöt', 'Suihkutermostaatin, WC-istuimen ja lattiakaivon vaihto.',
    'Kauppakartanonkatu 7', 'Helsinki', 'draft', current_date + 30, 7, null, 'aaaaaaaa-0000-0000-0000-000000000001');
@@ -271,6 +322,63 @@ from (values ('1500031', 1, 1), ('1500032', 1, 2), ('1500040', 1, 3), ('1500022'
 join public.products p on p.sku = v.sku;
 insert into public.quote_lines (organization_id, quote_id, kind, description, qty, unit, unit_price, sort) values
   ('11111111-1111-1111-1111-111111111111', 'ffffffff-0000-0000-0000-000000000002', 'labor', 'Asennustyö', 7, 'h', 65, 10);
+
+-- Hinnoittelu: demo-ostohinnasto (aktiivinen), kustannukset riveille ja lähetysversio --
+insert into public.price_lists (id, organization_id, name, supplier, kind, created_by) values
+  ('abababab-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', 'Tukun ostohinnasto', 'Demo-tukku', 'purchase',
+   'aaaaaaaa-0000-0000-0000-000000000001');
+insert into public.price_list_versions (id, organization_id, price_list_id, version, status, file_name, row_count, matched_count,
+                                        created_by, activated_at, activated_by) values
+  ('abababab-1111-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', 'abababab-0000-0000-0000-000000000001', 1, 'active',
+   'demo-tukku-2026-10.csv', (select count(*) from public.products), (select count(*) from public.products),
+   'aaaaaaaa-0000-0000-0000-000000000001', now() - interval '20 days', 'aaaaaaaa-0000-0000-0000-000000000001');
+insert into public.price_list_items (organization_id, version_id, sku, name, unit, price, discount_pct, product_id)
+select organization_id, 'abababab-1111-0000-0000-000000000001', sku, name, unit, round(price * 0.78, 2), 20, id
+from public.products where organization_id = '11111111-1111-1111-1111-111111111111';
+
+update public.quote_lines l set unit_cost = i.price * (1 - i.discount_pct / 100), price_source = 'product',
+       price_list_version_id = i.version_id
+from public.price_list_items i
+where i.product_id = l.product_id and l.kind = 'product';
+update public.quote_lines set unit_cost = 40, price_source = 'labor' where kind = 'labor';
+
+update public.quotes set status = 'sent', sent_at = now() - interval '3 days' where id = 'ffffffff-0000-0000-0000-000000000001';
+insert into public.quote_revisions (organization_id, quote_id, revision, snapshot, sent_by, created_at)
+values ('11111111-1111-1111-1111-111111111111', 'ffffffff-0000-0000-0000-000000000001', 1,
+        public._quote_snapshot('ffffffff-0000-0000-0000-000000000001'), 'aaaaaaaa-0000-0000-0000-000000000001', now() - interval '3 days');
+
+-- Työpaketit ----------------------------------------------------------------
+insert into public.work_packages (id, organization_id, name, description) values
+  ('acacacac-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', 'Pistorasian lisäys',
+   'Uusi 2-osainen uppopistorasia olemassa olevaan ryhmään, kaapelointi enintään 6 m.'),
+  ('acacacac-0000-0000-0000-000000000002', '11111111-1111-1111-1111-111111111111', 'Lattialämmitystermostaatin vaihto',
+   'Vanhan termostaatin purku ja uuden asennus, toiminnan testaus.');
+insert into public.work_package_items (organization_id, package_id, kind, product_id, description, qty, unit, sort)
+select '11111111-1111-1111-1111-111111111111', pk, kind, p.id, coalesce(p.name, d), q, coalesce(p.unit, u), s
+from (values
+  ('acacacac-0000-0000-0000-000000000001'::uuid, 'product', '4100022', null, 1, null, 1),
+  ('acacacac-0000-0000-0000-000000000001'::uuid, 'product', '4100010', null, 1, null, 2),
+  ('acacacac-0000-0000-0000-000000000001'::uuid, 'product', '4100002', null, 6, null, 3),
+  ('acacacac-0000-0000-0000-000000000001'::uuid, 'product', '4100050', null, 3, null, 4),
+  ('acacacac-0000-0000-0000-000000000001'::uuid, 'labor',   null, 'Asennustyö', 1.5, 'h', 5),
+  ('acacacac-0000-0000-0000-000000000002'::uuid, 'product', '4100061', null, 1, null, 1),
+  ('acacacac-0000-0000-0000-000000000002'::uuid, 'labor',   null, 'Asennustyö', 1, 'h', 2)
+) v(pk, kind, sku, d, q, u, s)
+left join public.products p on p.sku = v.sku and p.organization_id = '11111111-1111-1111-1111-111111111111';
+
+-- Muut demoyritykset ---------------------------------------------------------
+insert into public.products (organization_id, name, sku_type, sku, unit, pack_size, price, cost, category)
+select '33333333-3333-3333-3333-333333333333', name, sku_type, sku, unit, pack_size, 0, round(price * 0.62, 2), category
+from public.products where organization_id = '11111111-1111-1111-1111-111111111111' and sku like '41000%';
+insert into public.customers (id, organization_id, name, phone, email, address, city) values
+  ('cccccccc-3333-0000-0000-000000000001', '33333333-3333-3333-3333-333333333333', 'As Oy Testitalo', '09 555 3001', 'testi@example.com', 'Testitie 1', 'Helsinki'),
+  ('cccccccc-4444-0000-0000-000000000001', '44444444-4444-4444-4444-444444444444', 'Kiinteistö Huoltokohde', '09 555 4001', null, 'Huoltokuja 2', 'Espoo');
+insert into public.jobs (id, organization_id, customer_id, title, description, address, city, contact_name, contact_phone, status, estimated_hours, created_by)
+values ('dddddddd-4444-0000-0000-000000000001', '44444444-4444-4444-4444-444444444444', 'cccccccc-4444-0000-0000-000000000001',
+        'Ilmanvaihtokoneen huolto', 'Vuosihuolto ja suodattimien vaihto.', 'Huoltokuja 2', 'Espoo', 'Kiinteistö Huoltokohde', '09 555 4001',
+        'scheduled', 2, 'aaaaaaaa-0000-0000-0000-000000000007');
+insert into public.job_visits (organization_id, job_id, assigned_to, visit_date, start_time) values
+  ('44444444-4444-4444-4444-444444444444', 'dddddddd-4444-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000007', current_date, '09:00');
 
 -- Vuorot ja sijainnit (Mikko ja Sanna töissä, Olli ei vielä aloittanut) ----------
 insert into public.shifts (id, organization_id, user_id, started_at) values
